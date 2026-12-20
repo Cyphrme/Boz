@@ -114,6 +114,11 @@ The example payload is 59 bytes:
   4 (192 bytes of overhead) adds single-pass streaming for content whose
   length is not known in advance.
 
+Coz JSON is already compact for small classical messages: 162 bytes versus
+139 bytes for Boz on ES256. Boz's biggest wins are large, post-quantum
+signatures, where it saves about 1.1 KB on `"MLDSA65-Ed25519"`, and raw or
+streamed binary content.
+
 ## Choosing between them
 
 **Choose Boz** when:
