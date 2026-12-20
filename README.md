@@ -194,6 +194,10 @@ cz, err = sr.Verify(pub)  // only now is dst authenticated
 `SignContent` and `StreamWriter.Close` sign with `SignPayRaw`, so `now`
 is not changed. Set `now` before signing if it should be updated.
 
+## Comparison
+
+See [docs/boz_vs.md](docs/boz_vs.md) for a comparison of Boz with COSE.
+
 ## License
 
 See [LICENSE](LICENSE).
