@@ -48,22 +48,29 @@ message between the two means signing it again.
 
 ## Side by side
 
-| Topic | Boz (v1) | COSE (RFC 9052, RFC 9053) |
-| ----- | -------- | ------------------------- |
-| Wire format and dependencies | 8-byte header, big-endian lengths, canonical JSON `pay`, raw `sig`. No external encoding library. | CBOR encoding; needs a CBOR encoder and decoder. |
-| JSON sibling parity | Same `cad`, `sig`, `czd`, and `tmb` as Coz. A signature made in either encoding verifies in the other, and Coz to Boz and back is lossless. | Not signature compatible with JOSE/JWS. The signed bytes (`Sig_structure`) differ, so converting to or from JWS means signing again. |
-| Alg and header labels | Human-readable `alg` names in `pay`, such as `"ES256"` and `"MLDSA65-Ed25519"`. | Numeric labels, such as -7 for ES256 and -8 for EdDSA, in protected and unprotected header maps. Compact, but opaque without the registry. |
-| Determinism | Kinds 1 to 3 have exactly one valid byte representation. Kind 4 depends on chunk boundaries, but its trailer coz is identical. | CBOR allows several encodings of the same value unless deterministic encoding is enforced. Unprotected headers can change without breaking the signature. |
-| Unknown-length streaming | Built in (kind 4): `alg` prefix, length-prefixed chunks, a zero terminator, and a coz trailer. One pass, bounded memory. | Not built in. The payload is a CBOR byte string whose length is written before its bytes, so streaming needs detached payloads or application framing. |
-| Built-in features | Signed cozies, keys, attached binary content, and streaming. Encryption and multiple signatures are not part of v1. | Single and multiple signatures (`COSE_Sign1`, `COSE_Sign`), MACs, single and multiple recipients for encryption, and countersignatures. |
+| Topic          | Boz (v1)                    | COSE                        |
+| -------------- | --------------------------- | --------------------------- |
+| Encoding       | 8-byte header + lengths     | CBOR                        |
+| Dependencies   | None beyond Coz             | CBOR codec                  |
+| JSON sibling   | Same identity as Coz        | Not compatible with JWS     |
+| Conversion     | Lossless, no re-signing     | Re-sign to or from JWS      |
+| `alg` labels   | Names, e.g. `"ES256"`       | Numbers, e.g. -7            |
+| Determinism    | One encoding, kinds 1 to 3  | Only if CDE is enforced     |
+| Streaming      | Built in (kind 4)           | Not built in                |
+| Signing        | Single signature            | Single and multiple         |
+| Encryption     | Not in v1                   | Single and multi-recipient  |
+| MACs           | Via Coz symmetric signing   | `COSE_Mac`                  |
+
+The sections above and below explain these rows.
 
 ## Size
 
-Sizes below are exact. Boz and Coz sizes come from the Boz Go encoder. COSE
-sizes are for a tagged `COSE_Sign1`: tag 18, an array of four items, a
-protected header `{1: alg}` encoded as a byte string, an empty unprotected
-map, the payload as a byte string, and the signature as a byte string. An
-untagged `COSE_Sign1` is 1 byte smaller.
+Sizes below are exact, in bytes. "COSE JSON" and "COSE CBOR" are
+`COSE_Sign1` with a JSON payload and with a CBOR payload. Boz and Coz sizes
+come from the Boz Go encoder. COSE sizes are for a tagged `COSE_Sign1`:
+tag 18, an array of four items, a protected header `{1: alg}` encoded as a
+byte string, an empty unprotected map, the payload as a byte string, and the
+signature as a byte string. An untagged `COSE_Sign1` is 1 byte smaller.
 
 The example payload is 59 bytes:
 
@@ -71,11 +78,19 @@ The example payload is 59 bytes:
 {"alg":"ES256","now":1623132000,"typ":"example/msg/create"}
 ```
 
-| Message | Coz JSON | Boz | COSE_Sign1, JSON payload | COSE_Sign1, CBOR payload |
-| ------- | -------- | --- | ------------------------ | ------------------------ |
-| ES256, 64-byte `sig` | 162 | 139 (kind 1) | 134 | 109 |
-| `"MLDSA65-Ed25519"`, 3,373-byte `sig` | 4,584 | 3,458 (kind 1) | 3,454 | 3,419 |
-| 1 MiB binary content, ES256 | 198 (content separate) | 1,048,759 (kind 3); 1,048,768 (kind 4) | 1,048,654 (content as payload) | n/a |
+| Message               | Coz JSON | Boz kind 1 | COSE JSON | COSE CBOR |
+| --------------------- | -------- | ---------- | --------- | --------- |
+| ES256                 | 162      | 139        | 134       | 109       |
+| `"MLDSA65-Ed25519"`   | 4,584    | 3,458      | 3,454     | 3,419     |
+
+1 MiB of binary content, ES256:
+
+| Format                   | Bytes     | Overhead |
+| ------------------------ | --------- | -------- |
+| Coz JSON (content apart) | 198       | n/a      |
+| Boz kind 3               | 1,048,759 | 183      |
+| Boz kind 4 (stream)      | 1,048,768 | 192      |
+| COSE_Sign1               | 1,048,654 | 78       |
 
 - **Same JSON payload, nearly the same size.** Carrying the same JSON
   payload, Boz is 5 bytes larger than COSE_Sign1 for ES256 (139 vs 134) and
