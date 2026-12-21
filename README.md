@@ -15,17 +15,19 @@ container.
   no-trailing-bytes rule mean each message of kinds 1 to 3 has exactly one
   valid byte representation. A kind 4 stream's bytes depend on how the
   content is split into chunks, but its trailer coz is identical.
-- **Simple to parse.** A fixed 8-byte header and length prefixes, with no CBOR
-  or MessagePack dependency.
+- **Simple to parse.** A fixed 8-byte header and length prefixes, with no
+  separate serialization layer.
 - **Binary content travels with its signature.** Raw content rides in the
   same envelope as the coz that signs its digest (`dig`), with no base64.
 - **Streaming.** Content of unknown length is written and read in one pass
   with bounded memory, and the coz follows the content as a trailer.
 
 Storing `sig`, `pub`, and `prv` as raw bytes instead of b64ut saves about
-25% of each value. Coz's thesis still holds: well-built human-readable Coz is
-close to binary efficiency for small classical messages. Boz earns its place
-mostly with large signatures, large keys, and binary content.
+25% of each value, putting Boz's wire size right alongside dedicated binary
+signing formats with a fraction of the complexity. Coz's thesis still holds:
+well-built human-readable Coz is close to binary efficiency for small
+classical messages, while Boz earns its place with large signatures, large
+keys, and binary content.
 
 ## Install
 
@@ -196,7 +198,7 @@ is not changed. Set `now` before signing if it should be updated.
 
 ## Comparison
 
-See [docs/boz_vs.md](docs/boz_vs.md) for a comparison of Boz with COSE.
+See [docs/boz_vs.md](docs/boz_vs.md) for size numbers and format comparisons.
 
 ## License
 
