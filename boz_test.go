@@ -6,7 +6,9 @@ import (
 	"crypto/subtle"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
+	"strings"
 	"testing"
 
 	"github.com/cyphrme/coz"
@@ -483,4 +485,50 @@ func TestStreamBLAKE3(t *testing.T) {
 	if _, _, err := readStream(k, msg); !errors.Is(err, ErrDigest) {
 		t.Fatalf("tampered chunk: got %v, want %v", err, ErrDigest)
 	}
+}
+
+// ExampleStreamWriter writes content of unknown length as a [KindStream]
+// message, then reads and verifies it while streaming.
+func ExampleStreamWriter() {
+	key, err := coz.NewKey(coz.SEAlg(coz.ES256))
+	if err != nil {
+		panic(err)
+	}
+
+	// Write: frame and hash content as it arrives, then sign the trailer.
+	var msg bytes.Buffer
+	sw, err := NewStreamWriter(&msg, key)
+	if err != nil {
+		panic(err)
+	}
+	src := strings.NewReader("hello, streamed world")
+	if _, err := io.Copy(sw, src); err != nil {
+		panic(err)
+	}
+	pay := &coz.Pay{Alg: key.Alg, Typ: "example/file/create"}
+	if _, err := sw.Close(key, pay); err != nil {
+		panic(err)
+	}
+
+	// Read: copy content out while hashing it, then verify the trailer.
+	sr, err := NewStreamReader(&msg)
+	if err != nil {
+		panic(err)
+	}
+	var dst bytes.Buffer
+	if _, err := io.Copy(&dst, sr); err != nil {
+		panic(err)
+	}
+	pub := *key
+	pub.Prv = nil
+	cz, err := sr.Verify(&pub)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Printf("%s\n", dst.String())
+	fmt.Printf("%s\n", cz.Pay)
+
+	// Output:
+	// hello, streamed world
+	// {"alg":"ES256","typ":"example/file/create","dig":"zjnLouT1vW1NUIcPznU2f6aPyRMX03s1Nk9qioxPfgc"}
 }
