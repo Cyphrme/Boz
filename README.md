@@ -15,8 +15,8 @@ container.
   no-trailing-bytes rule mean each message of kinds 1 to 3 has exactly one
   valid byte representation. A kind 4 stream's bytes depend on how the
   content is split into chunks, but its trailer coz is identical.
-- **Simple to parse.** A fixed 8-byte header and length prefixes, with no
-  separate serialization layer.
+- **Simple to parse.** A fixed 8-byte header and length prefixes, with no CBOR
+  or MessagePack dependency.
 - **Binary content travels with its signature.** Raw content rides in the
   same envelope as the coz that signs its digest (`dig`), with no base64.
 - **Streaming.** Content of unknown length is written and read in one pass
