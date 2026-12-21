@@ -2,7 +2,7 @@ module github.com/cyphrme/boz
 
 go 1.27.3
 
-require github.com/cyphrme/coz v1.0.3-rc.2.0.20261219071110-bdb2e23c4b0e
+require github.com/cyphrme/coz v1.0.3-rc.2.0.20261221091258-d7e439144237
 
 require (
 	filippo.io/edwards25519 v1.1.1 // indirect
