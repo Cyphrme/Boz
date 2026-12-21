@@ -54,8 +54,8 @@ func (k Kind) String() string {
 	return fmt.Sprintf("unknown(%d)", byte(k))
 }
 
-// magic is the first four bytes of every Boz message.
-var magic = [4]byte{'b', 'o', 'z', 'e'}
+// Magic is the first four bytes of every Boz message.
+const Magic = "boze"
 
 // Errors reported when decoding Boz. Use [errors.Is] to test for them.
 var (
@@ -68,6 +68,7 @@ var (
 	ErrLength     = errors.New("boz: invalid length")
 	ErrCanonical  = errors.New("boz: pay is not canonical JSON")
 	ErrDigest     = errors.New("boz: content does not match pay dig")
+	ErrSig        = errors.New("boz: signature verification failed")
 	ErrAlg        = errors.New("boz: alg mismatch")
 	ErrChunkSize  = errors.New("boz: chunk exceeds maximum size")
 	ErrUnverified = errors.New("boz: stream not fully read and verified")
@@ -80,7 +81,7 @@ func b64(b []byte) []byte {
 
 // appendHeader appends the 8-byte Boz header for kind k.
 func appendHeader(b []byte, k Kind) []byte {
-	b = append(b, magic[:]...)
+	b = append(b, Magic...)
 	return append(b, Version, byte(k), 0, 0)
 }
 
@@ -91,14 +92,25 @@ func appendField(dst, b []byte) []byte {
 }
 
 // ReadHeader reads and validates the 8-byte Boz header and returns its kind.
-// It errors on bad magic, an unsupported version, non-zero flags, or a
-// reserved or unknown kind.
+// See [ParseHeader].
 func ReadHeader(r io.Reader) (Kind, error) {
 	var h [HeaderSize]byte
 	if _, err := io.ReadFull(r, h[:]); err != nil {
 		return 0, fmt.Errorf("%w: header", ErrTruncated)
 	}
-	if [4]byte(h[:4]) != magic {
+	return ParseHeader(h[:])
+}
+
+// ParseHeader parses the 8-byte Boz header b and returns its kind. It errors
+// with [ErrTruncated] if b is shorter than [HeaderSize], and with [ErrMagic],
+// [ErrVersion], [ErrKind], or [ErrFlags] on bad magic, an unsupported version,
+// a reserved or unknown kind, or non-zero flags.
+func ParseHeader(b []byte) (Kind, error) {
+	if len(b) < HeaderSize {
+		return 0, fmt.Errorf("%w: header", ErrTruncated)
+	}
+	h := b[:HeaderSize]
+	if string(h[:4]) != Magic {
 		return 0, ErrMagic
 	}
 	if h[4] != Version {
@@ -150,7 +162,7 @@ func (d *decoder) end() error {
 // open checks that b starts with a header of kind k and returns a decoder
 // positioned after the header.
 func open(b []byte, k Kind) (*decoder, error) {
-	got, err := ReadHeader(bytes.NewReader(b))
+	got, err := ParseHeader(b)
 	if err != nil {
 		return nil, err
 	}
@@ -161,8 +173,9 @@ func open(b []byte, k Kind) (*decoder, error) {
 }
 
 // checkPay errors unless pay is a canonical, compact Coz `pay` JSON object.
-// Canonical means compact JSON with keys sorted by UTF-16 code units, as Coz
-// writes it, so each `pay` has exactly one valid byte representation.
+// Canonical means compact JSON in Coz's canonical form: fields stay in their
+// order of appearance, as Coz writes and signs them, so each `pay` has
+// exactly one valid byte representation.
 func checkPay(pay []byte) error {
 	if len(pay) == 0 || pay[0] != '{' {
 		return errors.New("boz: pay must be a JSON object")
@@ -389,42 +402,25 @@ func UnmarshalKey(b []byte) (*coz.Key, error) {
 	return key, nil
 }
 
-// payDig returns `dig` of pay, the `alg` label of `dig` (empty if bare), and
-// `pay.alg`.
-func payDig(pay []byte) (dig coz.B64, digAlg coz.Alg, payAlg coz.SEAlg, err error) {
-	var m map[string]jsontext.Value
-	if err := json.Unmarshal(pay, &m); err != nil {
-		return nil, "", "", err
-	}
-	raw, ok := m["dig"]
-	if !ok {
-		return nil, "", "", fmt.Errorf("%w: pay has no dig", ErrDigest)
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err != nil {
-		return nil, "", "", fmt.Errorf("%w: dig is not a string", ErrDigest)
-	}
-	digAlg, dig, err = coz.ParseDigest(s)
-	if err != nil {
-		return nil, "", "", fmt.Errorf("%w: %v", ErrDigest, err)
-	}
+// payDig returns `dig` and `alg` of pay. `dig` is a bare b64ut digest whose
+// hash algorithm aligns with `alg`.
+func payDig(pay []byte) (dig coz.B64, alg coz.SEAlg, err error) {
 	p := new(coz.Pay)
 	if err := p.UnmarshalJSON(pay); err != nil {
-		return nil, "", "", err
+		return nil, "", fmt.Errorf("boz: invalid pay: %w", err)
 	}
-	return dig, digAlg, p.Alg, nil
+	if len(p.Dig) == 0 {
+		return nil, "", fmt.Errorf("%w: pay has no dig", ErrDigest)
+	}
+	return p.Dig, p.Alg, nil
 }
 
-// contentHash returns a new streaming hash for content whose `dig` is labeled
-// digAlg, or whose `pay.alg` is payAlg when `dig` is bare. It uses
-// [coz.HshAlg.NewStreamHash], so any hash that supports streaming works,
+// contentHash returns a new streaming hash for content signed with alg. It
+// uses [coz.HshAlg.NewStreamHash], so any hash that supports streaming works,
 // including SHA-2, SHA-3, SHAKE, BLAKE3, and registered [coz.StreamHasher]
 // hashes.
-func contentHash(digAlg coz.Alg, payAlg coz.SEAlg) (hash.Hash, error) {
-	if digAlg == "" {
-		digAlg = coz.Alg(payAlg)
-	}
-	h := digAlg.Hash()
+func contentHash(alg coz.SEAlg) (hash.Hash, error) {
+	h := alg.Hash()
 	sh := h.NewStreamHash()
 	if sh == nil {
 		return nil, fmt.Errorf("%w: no streaming hash for alg %q", ErrAlg, h)
@@ -473,26 +469,23 @@ func UnmarshalContent(b []byte) (cz *coz.Coz, content []byte, err error) {
 }
 
 // VerifyContent checks that key signed cz and that content matches `pay.dig`.
-// A bare `dig` is hashed with the hash of `pay.alg`; a labeled `dig` is hashed
-// with the hash its label implies.
+// content is hashed with the hash of [coz.Key.Alg], which `dig` aligns with.
+// A bad signature returns [ErrSig].
 func VerifyContent(key *coz.Key, cz *coz.Coz, content []byte) error {
 	if key == nil || cz == nil {
 		return errors.New("boz: nil key or coz")
 	}
 	if ok, err := key.VerifyCoz(cz); err != nil || !ok {
 		if err == nil {
-			err = errors.New("boz: signature verification failed")
+			err = ErrSig
 		}
 		return err
 	}
-	dig, digAlg, payAlg, err := payDig(cz.Pay)
+	dig, _, err := payDig(cz.Pay)
 	if err != nil {
 		return err
 	}
-	if payAlg == "" {
-		payAlg = key.Alg
-	}
-	h, err := contentHash(digAlg, payAlg)
+	h, err := contentHash(key.Alg)
 	if err != nil {
 		return err
 	}
@@ -522,32 +515,66 @@ func signDigest(key *coz.Key, pay *coz.Pay, content []byte) (*coz.Coz, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := setDig(pay, string(b64(dig))); err != nil {
+	if err := setDig(pay, dig); err != nil {
 		return nil, err
 	}
 	return key.SignPayRaw(pay)
 }
 
-// setDig sets the custom field `dig` in pay, keeping any other custom fields.
-func setDig(pay *coz.Pay, dig string) error {
-	m, _ := pay.Struct.(map[string]jsontext.Value)
-	if pay.Struct != nil && m == nil {
-		b, err := coz.Marshal(pay.Struct)
-		if err != nil {
-			return err
-		}
-		if err := json.Unmarshal(b, &m); err != nil {
-			return err
-		}
+// setDig sets [coz.Pay.Dig] to dig, keeping any other fields and their order.
+// A `dig` inside [coz.Pay.Struct] is removed so `dig` is not written twice. If
+// pay came from JSON that had no `dig`, Coz keeps that field order and drops a
+// newly set `dig`, so `dig` is appended and pay is decoded again.
+func setDig(pay *coz.Pay, dig coz.B64) error {
+	if err := dropStructDig(pay); err != nil {
+		return err
 	}
-	if m == nil {
-		m = map[string]jsontext.Value{}
-	}
-	v, err := json.Marshal(dig)
+	pay.Dig = dig
+	b, err := coz.Marshal(pay)
 	if err != nil {
 		return err
 	}
-	m["dig"] = v
-	pay.Struct = m
+	var m map[string]jsontext.Value
+	if err := json.Unmarshal(b, &m); err != nil {
+		return err
+	}
+	if _, ok := m["dig"]; ok {
+		return nil
+	}
+	return pay.UnmarshalJSON(appendDig(b, dig))
+}
+
+// dropStructDig removes a `dig` member from [coz.Pay.Struct], if present.
+func dropStructDig(pay *coz.Pay) error {
+	switch m := pay.Struct.(type) {
+	case nil:
+		return nil
+	case map[string]jsontext.Value:
+		delete(m, "dig")
+		return nil
+	}
+	b, err := coz.Marshal(pay.Struct)
+	if err != nil {
+		return err
+	}
+	var m map[string]jsontext.Value
+	if err := json.Unmarshal(b, &m); err != nil {
+		return err
+	}
+	if _, ok := m["dig"]; ok {
+		delete(m, "dig")
+		pay.Struct = m
+	}
 	return nil
+}
+
+// appendDig appends the member `dig` with value dig to the JSON object b.
+func appendDig(b []byte, dig coz.B64) []byte {
+	out := bytes.Clone(b[:len(b)-1])
+	if len(b) > 2 {
+		out = append(out, ',')
+	}
+	out = append(out, `"dig":"`...)
+	out = append(out, b64(dig)...)
+	return append(out, '"', '}')
 }

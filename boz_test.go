@@ -376,6 +376,37 @@ func TestStreamReject(t *testing.T) {
 	}
 }
 
+// TestHeader checks [Magic], [ParseHeader], and that [ReadHeader] agrees.
+func TestHeader(t *testing.T) {
+	if Magic != "boze" || string(appendHeader(nil, KindCoz)[:4]) != Magic {
+		t.Fatalf("Magic = %q", Magic)
+	}
+	good := appendHeader(nil, KindStream)
+	edit := func(i int, v byte) []byte { b := bytes.Clone(good); b[i] = v; return b }
+	cases := []struct {
+		name string
+		h    []byte
+		want error
+	}{
+		{"good", good, nil},
+		{"short", good[:7], ErrTruncated},
+		{"magic", edit(3, 'x'), ErrMagic},
+		{"version", edit(4, 2), ErrVersion},
+		{"kind", edit(5, 9), ErrKind},
+		{"flags", edit(7, 1), ErrFlags},
+	}
+	for _, c := range cases {
+		k, err := ParseHeader(c.h)
+		rk, rerr := ReadHeader(bytes.NewReader(c.h))
+		if !errors.Is(err, c.want) || !errors.Is(rerr, c.want) || k != rk {
+			t.Fatalf("%s: got %v %v, read %v %v, want %v", c.name, k, err, rk, rerr, c.want)
+		}
+		if err == nil && k != KindStream {
+			t.Fatalf("kind = %v", k)
+		}
+	}
+}
+
 // TestFramingReject checks strict header and framing rejection.
 func TestFramingReject(t *testing.T) {
 	k := testKey(t, coz.ES256)
@@ -399,7 +430,8 @@ func TestFramingReject(t *testing.T) {
 		{"trailing", append(bytes.Clone(good), 0), ErrTrailing},
 		{"truncated", good[:len(good)-1], ErrTruncated},
 		{"whitespace pay", mustCoz(spaced), ErrCanonical},
-		{"unsorted pay", mustCoz(unsorted), ErrCanonical},
+		// Coz keeps `pay` fields in order of appearance, so this is canonical.
+		{"reordered pay", mustCoz(unsorted), nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -418,6 +450,64 @@ func mustCoz(cz *coz.Coz) []byte {
 	b := appendHeader(nil, KindCoz)
 	b = appendField(b, cz.Pay)
 	return appendField(b, cz.Sig)
+}
+
+// TestDig checks that signing sets a bare b64ut `pay.dig` on [coz.Pay.Dig],
+// keeping other fields and their order, including a pay decoded from JSON,
+// and that a labeled `dig` is rejected.
+func TestDig(t *testing.T) {
+	k := testKey(t, coz.ES256)
+	data := []byte("hello")
+	want, err := coz.Hash(k.Alg.Hash(), data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromJSON := new(coz.Pay)
+	if err := fromJSON.UnmarshalJSON([]byte(`{"typ":"x","alg":"ES256","n":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name string
+		pay  *coz.Pay
+		out  string
+	}{
+		{"struct", &coz.Pay{Alg: k.Alg, Typ: "x", Struct: map[string]any{"n": 1}},
+			`{"alg":"ES256","typ":"x","dig":"%s","n":1}`},
+		{"from JSON", fromJSON, `{"typ":"x","alg":"ES256","n":1,"dig":"%s"}`},
+	}
+	for _, c := range cases {
+		_, cz, err := SignContent(k, c.pay, data)
+		got := fmt.Sprintf(c.out, want)
+		if err != nil || string(cz.Pay) != got || !bytes.Equal(c.pay.Dig, want) {
+			t.Fatalf("%s: got %s, want %s (%v)", c.name, cz.Pay, got, err)
+		}
+		if err := VerifyContent(pubOnly(k), cz, data); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+	}
+
+	// A labeled `<alg>:<b64ut>` dig is not valid bare b64ut.
+	cz := signPay(t, k, &coz.Pay{Alg: k.Alg})
+	labeled := &coz.Coz{Pay: []byte(`{"alg":"ES256","dig":"ES256:` + want.String() + `"}`), Sig: cz.Sig}
+	if _, err := MarshalContent(labeled, data); err == nil {
+		t.Fatal("labeled dig accepted")
+	}
+}
+
+// TestErrSig checks that a bad signature returns [ErrSig] from
+// [VerifyContent] and [StreamReader.Verify].
+func TestErrSig(t *testing.T) {
+	k := testKey(t, coz.ES256)
+	other := pubOnly(testKey(t, coz.ES256))
+	data := []byte("hello")
+	_, cz := content(t, k, data)
+	if err := VerifyContent(other, cz, data); !errors.Is(err, ErrSig) {
+		t.Fatalf("content: got %v, want %v", err, ErrSig)
+	}
+	msg, _ := stream(t, k, data, 2)
+	if _, _, err := readStream(other, msg); !errors.Is(err, ErrSig) {
+		t.Fatalf("stream: got %v, want %v", err, ErrSig)
+	}
 }
 
 // blake3Sig is a test-only signature alg whose hash is BLAKE3, used to check

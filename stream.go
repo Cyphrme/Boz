@@ -43,7 +43,7 @@ func NewStreamWriter(w io.Writer, key *coz.Key) (*StreamWriter, error) {
 			return nil, fmt.Errorf("%w: alg name is not ASCII", ErrAlg)
 		}
 	}
-	h, err := contentHash("", key.Alg)
+	h, err := contentHash(key.Alg)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +117,7 @@ func (sw *StreamWriter) Close(key *coz.Key, pay *coz.Pay) (*coz.Coz, error) {
 	if key.Alg != sw.alg {
 		return nil, fmt.Errorf("%w: key.alg %q, stream alg %q", ErrAlg, key.Alg, sw.alg)
 	}
-	if err := setDig(pay, string(b64(sw.Digest()))); err != nil {
+	if err := setDig(pay, sw.Digest()); err != nil {
 		return nil, err
 	}
 	cz, err := key.SignPayRaw(pay)
@@ -176,7 +176,7 @@ func NewStreamReader(r io.Reader) (*StreamReader, error) {
 	if string(alg) != string(name) || alg == "" {
 		return nil, fmt.Errorf("%w: unknown alg %q", ErrAlg, name)
 	}
-	h, err := contentHash("", alg)
+	h, err := contentHash(alg)
 	if err != nil {
 		return nil, err
 	}
@@ -289,7 +289,7 @@ func (sr *StreamReader) readTrailer() error {
 // Verify reads any remaining content, then checks that key signed the trailer
 // coz, that `pay.alg` matches the stream `alg`, and that the content digest
 // matches `pay.dig`. It returns the verified coz. On success, all content
-// returned by Read is authenticated.
+// returned by Read is authenticated. A bad signature returns [ErrSig].
 func (sr *StreamReader) Verify(key *coz.Key) (*coz.Coz, error) {
 	if key == nil {
 		return nil, errors.New("boz: nil key")
@@ -305,11 +305,11 @@ func (sr *StreamReader) Verify(key *coz.Key) (*coz.Coz, error) {
 	}
 	if ok, err := key.VerifyCoz(sr.cz); err != nil || !ok {
 		if err == nil {
-			err = errors.New("boz: signature verification failed")
+			err = ErrSig
 		}
 		return nil, err
 	}
-	dig, digAlg, payAlg, err := payDig(sr.cz.Pay)
+	dig, payAlg, err := payDig(sr.cz.Pay)
 	if err != nil {
 		return nil, err
 	}
@@ -318,11 +318,6 @@ func (sr *StreamReader) Verify(key *coz.Key) (*coz.Coz, error) {
 	}
 	if string(payAlg) != sr.alg || string(key.Alg) != sr.alg {
 		return nil, fmt.Errorf("%w: stream alg %q, pay.alg %q", ErrAlg, sr.alg, payAlg)
-	}
-	if digAlg != "" && digAlg.Hash() != coz.Alg(sr.alg).Hash() {
-		// The content was hashed with the stream alg before the trailer was
-		// read, so a `dig` labeled with a different hash cannot be checked.
-		return nil, fmt.Errorf("%w: dig label %q", ErrAlg, digAlg)
 	}
 	if err := checkDigest(sr.h, dig); err != nil {
 		return nil, err

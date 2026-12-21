@@ -112,12 +112,10 @@ of the stream. Readers MUST reject chunks larger than their chunk size limit,
 
 ### Digests
 
-`pay.dig` is a bare b64ut digest or a labeled digest, `<alg>:<b64ut>`, as
-Coz defines it. A bare `dig` is the digest of the content under the hash of
-`pay.alg`, or of the key's `alg` if `pay.alg` is absent. A labeled `dig`
-uses the hash its label implies. In kind 4, a labeled `dig` must use the
-same hash as the stream `alg`, because the content is hashed before the
-trailer is read. Kind 4 streams any Coz hash for which
+`pay.dig` is a bare b64ut digest, as Coz defines it. It is the digest of
+the content under the hash of the signing key's `alg`, which `pay.alg`, if
+present, matches. In kind 4, the stream `alg` must match the key's `alg` and
+`pay.alg` too. Kind 4 streams any Coz hash for which
 `HshAlg.NewStreamHash()` returns a streaming hash, including SHA-2, SHA-3,
 SHAKE, BLAKE3, and registered `coz.StreamHasher` hashes.
 
@@ -129,8 +127,7 @@ A decoder errors on:
   non-zero flags,
 - truncated input, a length past the end, or trailing bytes,
 - `pay` that is not compact canonical Coz JSON, including duplicate names,
-  unsorted keys, wrong standard field types, or empty `"cad":""` style
-  fields,
+  wrong standard field types, or empty `"cad":""` style fields,
 - an empty `sig`,
 - key metadata that is not an object, that contains `"pub"` or `"prv"`, or
   that is not in canonical form, and a key that Coz rejects,
