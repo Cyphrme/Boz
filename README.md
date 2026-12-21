@@ -23,9 +23,11 @@ container.
   with bounded memory, and the coz follows the content as a trailer.
 
 Storing `sig`, `pub`, and `prv` as raw bytes instead of b64ut saves about
-25% of each value. Coz's thesis still holds: well-built human-readable Coz is
-close to binary efficiency for small classical messages. Boz earns its place
-mostly with large signatures, large keys, and binary content.
+25% of each value, putting Boz's wire size right alongside dedicated binary
+signing formats with a fraction of the complexity. Coz's thesis still holds:
+well-built human-readable Coz is close to binary efficiency for small
+classical messages, while Boz earns its place with large signatures, large
+keys, and binary content.
 
 ## Install
 
@@ -201,7 +203,7 @@ is not changed. Set `now` before signing if it should be updated.
 
 ## Comparison
 
-See [docs/boz_vs.md](docs/boz_vs.md) for a comparison of Boz with COSE.
+See [docs/boz_vs.md](docs/boz_vs.md) for size numbers and format comparisons.
 
 ## License
 
