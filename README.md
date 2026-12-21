@@ -191,6 +191,11 @@ _, err = io.Copy(dst, sr) // dst holds unverified bytes until Verify
 cz, err = sr.Verify(pub)  // only now is dst authenticated
 ```
 
+The writer frames and hashes content as it arrives, then signs `dig` in the
+trailer. The reader hashes content as it passes through and, after the
+trailer, checks the signature and that `dig` matches the content. See
+[ExampleStreamWriter][example] for a complete, runnable version.
+
 `SignContent` and `StreamWriter.Close` sign with `SignPayRaw`, so `now`
 is not changed. Set `now` before signing if it should be updated.
 
@@ -201,3 +206,5 @@ See [docs/boz_vs.md](docs/boz_vs.md) for a comparison of Boz with COSE.
 ## License
 
 See [LICENSE](LICENSE).
+
+[example]: https://pkg.go.dev/github.com/cyphrme/boz#ExampleStreamWriter
